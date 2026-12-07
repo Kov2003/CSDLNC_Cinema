@@ -1,0 +1,96 @@
+name: cinemabooking
+
+x-postgres: &postgres
+  image: postgres:16.16-bookworm
+  restart: unless-stopped
+  networks: [data]
+  healthcheck:
+    test:
+      - CMD-SHELL
+      - >-
+        PGCONNECT_TIMEOUT=3 PGPASSWORD="$${POSTGRES_PASSWORD}"
+        psql -X -w -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"
+        -Atq -c 'SELECT 1'
+    interval: 5s
+    timeout: 5s
+    retries: 12
+    start_period: 20s
+
+x-redis: &redis
+  image: redis:7.4.12-bookworm
+  restart: unless-stopped
+  networks: [data]
+  entrypoint: ["/bin/sh", "/opt/cinemabooking/redis/start.sh"]
+  tmpfs: ["/run/cinemabooking:mode=0700"]
+  healthcheck:
+    test: ["CMD", "/bin/sh", "/opt/cinemabooking/redis/healthcheck.sh"]
+    interval: 5s
+    timeout: 5s
+    retries: 12
+    start_period: 20s
+
+services:
+  postgres-a:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: "${POSTGRES_A_DB:-cinema_can_tho}"
+      POSTGRES_USER: "${POSTGRES_A_USER:-cinema_admin}"
+      POSTGRES_PASSWORD: "${POSTGRES_A_PASSWORD:-}"
+      POSTGRES_INITDB_ARGS: --auth=scram-sha-256
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+    ports:
+      - "${POSTGRES_A_BIND_IP:-127.0.0.1}:${POSTGRES_A_HOST_PORT:-5432}:5432"
+    volumes:
+      - postgres-a-data:/var/lib/postgresql/data
+
+  postgres-b:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: "${POSTGRES_B_DB:-cinema_hcm}"
+      POSTGRES_USER: "${POSTGRES_B_USER:-cinema_admin}"
+      POSTGRES_PASSWORD: "${POSTGRES_B_PASSWORD:-}"
+      POSTGRES_INITDB_ARGS: --auth=scram-sha-256
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+    ports:
+      - "${POSTGRES_B_BIND_IP:-127.0.0.1}:${POSTGRES_B_HOST_PORT:-5433}:5432"
+    volumes:
+      - postgres-b-data:/var/lib/postgresql/data
+
+  redis-primary:
+    <<: *redis
+    environment:
+      REDIS_ROLE: primary
+      REDIS_ADMIN_PASSWORD: "${REDIS_PRIMARY_PASSWORD:-}"
+      REDIS_REPLICATION_PASSWORD: "${REDIS_REPLICATION_PASSWORD:-}"
+      REDIS_APP_PASSWORD: "${REDIS_APP_PASSWORD:-}"
+      REDIS_HEALTH_PASSWORD: "${REDIS_HEALTH_PASSWORD:-}"
+    ports:
+      - "${REDIS_PRIMARY_BIND_IP:-127.0.0.1}:${REDIS_PRIMARY_HOST_PORT:-6379}:6379"
+    volumes:
+      - redis-primary-data:/data
+      - ./infra/redis:/opt/cinemabooking/redis:ro
+
+  redis-replica:
+    <<: *redis
+    environment:
+      REDIS_ROLE: replica
+      REDIS_ADMIN_PASSWORD: "${REDIS_REPLICA_PASSWORD:-}"
+      REDIS_REPLICATION_PASSWORD: "${REDIS_REPLICATION_PASSWORD:-}"
+      REDIS_HEALTH_PASSWORD: "${REDIS_HEALTH_PASSWORD:-}"
+      REDIS_UPSTREAM_HOST: "${REDIS_UPSTREAM_HOST:-redis-primary}"
+      REDIS_UPSTREAM_PORT: "${REDIS_UPSTREAM_PORT:-6379}"
+    ports:
+      - "${REDIS_REPLICA_BIND_IP:-127.0.0.1}:${REDIS_REPLICA_HOST_PORT:-6380}:6379"
+    volumes:
+      - redis-replica-data:/data
+      - ./infra/redis:/opt/cinemabooking/redis:ro
+
+networks:
+  data:
+    driver: bridge
+
+volumes:
+  postgres-a-data:
+  postgres-b-data:
+  redis-primary-data:
+  redis-replica-data:

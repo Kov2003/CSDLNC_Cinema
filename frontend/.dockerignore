@@ -1,0 +1,13 @@
+**
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!index.html
+!tsconfig.json
+!vite.config.mjs
+!nginx.conf
+!public/
+!public/**
+!src/
+!src/**
+**/.env*

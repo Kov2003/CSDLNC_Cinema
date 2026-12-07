@@ -1,0 +1,7 @@
+-r ../scripts/requirements-db.txt
+fastapi==0.165.0
+pydantic==2.14.4
+PyJWT==2.15.1
+pwdlib[argon2]==0.3.0
+redis==8.2.0
+uvicorn==0.55.0

@@ -1,0 +1,51 @@
+name: cinemabooking-app
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    environment:
+      UVICORN_ROOT_PATH: /api
+      POSTGRES_A_CLIENT_HOST: "${APP_POSTGRES_A_HOST:-host.docker.internal}"
+      POSTGRES_A_HOST_PORT: "${POSTGRES_A_HOST_PORT:-5432}"
+      POSTGRES_A_DB: "${POSTGRES_A_DB:-cinema_can_tho}"
+      POSTGRES_A_API_PASSWORD: "${POSTGRES_A_API_PASSWORD:-}"
+      POSTGRES_A_CATALOG_PASSWORD: "${POSTGRES_A_CATALOG_PASSWORD:-}"
+      POSTGRES_A_REPORT_PASSWORD: "${POSTGRES_A_REPORT_PASSWORD:-}"
+      POSTGRES_B_CLIENT_HOST: "${APP_POSTGRES_B_HOST:-host.docker.internal}"
+      POSTGRES_B_HOST_PORT: "${POSTGRES_B_HOST_PORT:-5433}"
+      POSTGRES_B_DB: "${POSTGRES_B_DB:-cinema_hcm}"
+      POSTGRES_B_API_PASSWORD: "${POSTGRES_B_API_PASSWORD:-}"
+      POSTGRES_B_CATALOG_PASSWORD: "${POSTGRES_B_CATALOG_PASSWORD:-}"
+      REDIS_PRIMARY_CLIENT_HOST: "${APP_REDIS_PRIMARY_HOST:-host.docker.internal}"
+      REDIS_PRIMARY_HOST_PORT: "${REDIS_PRIMARY_HOST_PORT:-6379}"
+      REDIS_REPLICA_CLIENT_HOST: "${APP_REDIS_REPLICA_HOST:-host.docker.internal}"
+      REDIS_REPLICA_HOST_PORT: "${REDIS_REPLICA_HOST_PORT:-6380}"
+      REDIS_APP_PASSWORD: "${REDIS_APP_PASSWORD:-}"
+      REDIS_HEALTH_PASSWORD: "${REDIS_HEALTH_PASSWORD:-}"
+      API_TOKEN_SECRET: "${API_TOKEN_SECRET:-}"
+      HOLD_TTL_SECONDS: "${HOLD_TTL_SECONDS:-300}"
+      MOVIE_CACHE_TTL_SECONDS: "${MOVIE_CACHE_TTL_SECONDS:-60}"
+      API_CORS_ORIGINS: "${API_CORS_ORIGINS:-}"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).close()"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+      start_period: 5s
+
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${FRONTEND_BIND_IP:-127.0.0.1}:${FRONTEND_HOST_PORT:-8080}:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
