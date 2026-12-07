@@ -21,7 +21,6 @@ x-redis: &redis
   restart: unless-stopped
   networks: [data]
   entrypoint: ["/bin/sh", "/opt/cinemabooking/redis/start.sh"]
-  tmpfs: ["/run/cinemabooking:mode=0700"]
   healthcheck:
     test: ["CMD", "/bin/sh", "/opt/cinemabooking/redis/healthcheck.sh"]
     interval: 5s
@@ -29,9 +28,27 @@ x-redis: &redis
     retries: 12
     start_period: 20s
 
+x-redis-sentinel: &redis-sentinel
+  image: redis:7.4.12-bookworm
+  restart: unless-stopped
+  networks: [data]
+  entrypoint: ["/bin/sh", "/opt/cinemabooking/redis/sentinel.sh"]
+  healthcheck:
+    test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_HEALTH_PASSWORD\" redis-cli -e --user cinema_health -p 26379 PING"]
+    interval: 3s
+    timeout: 2s
+    retries: 10
+
+x-sentinel-environment: &sentinel-environment
+  REDIS_SENTINEL_PASSWORD: "${REDIS_SENTINEL_PASSWORD:-}"
+  REDIS_HEALTH_PASSWORD: "${REDIS_HEALTH_PASSWORD:-}"
+  REDIS_SENTINEL_PRIMARY_HOST: "${NODE_REDIS_PRIMARY_IP:-host.docker.internal}"
+  REDIS_SENTINEL_PRIMARY_PORT: "${REDIS_PRIMARY_HOST_PORT:-6379}"
+
 services:
   postgres-a:
     <<: *postgres
+    depends_on: [redis-sentinel-1]
     environment:
       POSTGRES_DB: "${POSTGRES_A_DB:-cinema_can_tho}"
       POSTGRES_USER: "${POSTGRES_A_USER:-cinema_admin}"
@@ -58,12 +75,16 @@ services:
 
   redis-primary:
     <<: *redis
+    depends_on: [redis-sentinel-2]
     environment:
       REDIS_ROLE: primary
       REDIS_ADMIN_PASSWORD: "${REDIS_PRIMARY_PASSWORD:-}"
       REDIS_REPLICATION_PASSWORD: "${REDIS_REPLICATION_PASSWORD:-}"
       REDIS_APP_PASSWORD: "${REDIS_APP_PASSWORD:-}"
       REDIS_HEALTH_PASSWORD: "${REDIS_HEALTH_PASSWORD:-}"
+      REDIS_SENTINEL_PASSWORD: "${REDIS_SENTINEL_PASSWORD:-}"
+      REDIS_ANNOUNCE_HOST: "${NODE_REDIS_PRIMARY_IP:-host.docker.internal}"
+      REDIS_ANNOUNCE_PORT: "${REDIS_PRIMARY_HOST_PORT:-6379}"
     ports:
       - "${REDIS_PRIMARY_BIND_IP:-127.0.0.1}:${REDIS_PRIMARY_HOST_PORT:-6379}:6379"
     volumes:
@@ -72,17 +93,58 @@ services:
 
   redis-replica:
     <<: *redis
+    depends_on: [redis-sentinel-3]
     environment:
       REDIS_ROLE: replica
       REDIS_ADMIN_PASSWORD: "${REDIS_REPLICA_PASSWORD:-}"
       REDIS_REPLICATION_PASSWORD: "${REDIS_REPLICATION_PASSWORD:-}"
+      REDIS_APP_PASSWORD: "${REDIS_APP_PASSWORD:-}"
       REDIS_HEALTH_PASSWORD: "${REDIS_HEALTH_PASSWORD:-}"
+      REDIS_SENTINEL_PASSWORD: "${REDIS_SENTINEL_PASSWORD:-}"
+      REDIS_ANNOUNCE_HOST: "${NODE_REDIS_REPLICA_IP:-host.docker.internal}"
+      REDIS_ANNOUNCE_PORT: "${REDIS_REPLICA_HOST_PORT:-6380}"
       REDIS_UPSTREAM_HOST: "${REDIS_UPSTREAM_HOST:-redis-primary}"
       REDIS_UPSTREAM_PORT: "${REDIS_UPSTREAM_PORT:-6379}"
     ports:
       - "${REDIS_REPLICA_BIND_IP:-127.0.0.1}:${REDIS_REPLICA_HOST_PORT:-6380}:6379"
     volumes:
       - redis-replica-data:/data
+      - ./infra/redis:/opt/cinemabooking/redis:ro
+
+  redis-sentinel-1:
+    <<: *redis-sentinel
+    environment:
+      <<: *sentinel-environment
+      REDIS_SENTINEL_ANNOUNCE_HOST: "${NODE_A_IP:-host.docker.internal}"
+      REDIS_SENTINEL_ANNOUNCE_PORT: "${REDIS_SENTINEL_1_PORT:-26379}"
+    ports:
+      - "${NODE_A_IP:-127.0.0.1}:${REDIS_SENTINEL_1_PORT:-26379}:26379"
+    volumes:
+      - redis-sentinel-1-data:/data
+      - ./infra/redis:/opt/cinemabooking/redis:ro
+
+  redis-sentinel-2:
+    <<: *redis-sentinel
+    environment:
+      <<: *sentinel-environment
+      REDIS_SENTINEL_ANNOUNCE_HOST: "${NODE_REDIS_PRIMARY_IP:-host.docker.internal}"
+      REDIS_SENTINEL_ANNOUNCE_PORT: "${REDIS_SENTINEL_2_PORT:-26380}"
+    ports:
+      - "${NODE_REDIS_PRIMARY_IP:-127.0.0.1}:${REDIS_SENTINEL_2_PORT:-26380}:26379"
+    volumes:
+      - redis-sentinel-2-data:/data
+      - ./infra/redis:/opt/cinemabooking/redis:ro
+
+  redis-sentinel-3:
+    <<: *redis-sentinel
+    environment:
+      <<: *sentinel-environment
+      REDIS_SENTINEL_ANNOUNCE_HOST: "${NODE_REDIS_REPLICA_IP:-host.docker.internal}"
+      REDIS_SENTINEL_ANNOUNCE_PORT: "${REDIS_SENTINEL_3_PORT:-26381}"
+    ports:
+      - "${NODE_REDIS_REPLICA_IP:-127.0.0.1}:${REDIS_SENTINEL_3_PORT:-26381}:26379"
+    volumes:
+      - redis-sentinel-3-data:/data
       - ./infra/redis:/opt/cinemabooking/redis:ro
 
 networks:
@@ -94,3 +156,6 @@ volumes:
   postgres-b-data:
   redis-primary-data:
   redis-replica-data:
+  redis-sentinel-1-data:
+  redis-sentinel-2-data:
+  redis-sentinel-3-data:
