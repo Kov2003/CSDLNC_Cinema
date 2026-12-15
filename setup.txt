@@ -1,0 +1,31 @@
+Tóm tắt lệnh theo máy. Giải thích đầy đủ: TRIEN_KHAI.md
+
+### Tất cả: lấy mã nguồn và chép chung một file .env vào thư mục gốc repo
+git clone https://github.com/Kov2003/CSDLNC_Cinema.git
+# Người giữ .env (M1):
+python scripts/init_env.py --m1 IP --m2 IP --m1-wsl IP --m3-wsl IP --m4-wsl IP
+tailscale file cp .env <may-nhan>:
+
+### M2 - PostgreSQL B (PowerShell Administrator)
+powershell -ExecutionPolicy Bypass -File infra\postgres\setup-node.ps1 -Node B
+
+### M3 - Redis Primary + Sentinel 2 (Ubuntu WSL)
+sudo sh infra/redis/install-node.sh M3
+
+### M4 - Redis Replica + Sentinel 3 (Ubuntu WSL, sau M3)
+sudo sh infra/redis/install-node.sh M4
+
+### M1 - PostgreSQL A, Sentinel 1, dữ liệu, API, web
+powershell -ExecutionPolicy Bypass -File infra\postgres\setup-node.ps1 -Node A
+sudo sh infra/redis/install-node.sh M1                     # trong Ubuntu WSL
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -r backend\requirements.txt
+.\.venv\Scripts\python scripts\preflight.py
+.\.venv\Scripts\python scripts\db.py migrate
+.\.venv\Scripts\python scripts\db.py seed
+.\.venv\Scripts\python -m scripts.programme --start 2026-12-06 --end 2026-12-31
+.\.venv\Scripts\python scripts\db.py configure-fdw
+.\.venv\Scripts\python scripts\db.py seed-demo-auth
+.\.venv\Scripts\python scripts\db.py report global revenue
+.\.venv\Scripts\python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --root-path /api
+cd frontend; pnpm install; pnpm build; pnpm serve

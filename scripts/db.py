@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DATABASE_DIR = ROOT / "database"
 BRANCHES = {
     "a": ("CT", "cinema_can_tho", 5432),
-    "b": ("HCM", "cinema_hcm", 5433),
+    "b": ("HCM", "cinema_hcm", 5432),
 }
 API_GRANTS = """
     GRANT SELECT ON cinema.users, cinema.movies, cinema.cinemas, cinema.rooms, cinema.seats, cinema.showtimes,
@@ -116,7 +116,7 @@ def port(settings, name, default):
     return int(value)
 
 
-def connect(settings, node, purpose="admin"):
+def connection_options(settings, node, purpose="admin"):
     _, database, default_port = BRANCHES[node]
     prefix = f"POSTGRES_{node.upper()}"
     if purpose == "admin":
@@ -124,7 +124,7 @@ def connect(settings, node, purpose="admin"):
         password_field = f"{prefix}_PASSWORD"
     else:
         username, password_field, _ = LOGINS[node][purpose]
-    return psycopg.connect(
+    return dict(
         host=settings.get(f"{prefix}_CLIENT_HOST") or "127.0.0.1",
         port=port(settings, f"{prefix}_HOST_PORT", default_port),
         dbname=settings.get(f"{prefix}_DB") or database,
@@ -134,6 +134,10 @@ def connect(settings, node, purpose="admin"):
         application_name=f"cinemabooking_{purpose}",
         options="-c statement_timeout=60000 -c lock_timeout=5000 -c timezone=UTC",
     )
+
+
+def connect(settings, node, purpose="admin"):
+    return psycopg.connect(**connection_options(settings, node, purpose))
 
 
 def check_branch(conn, node):
@@ -332,7 +336,8 @@ def seed_demo_auth(settings):
 
 
 def configure_fdw(settings):
-    host = settings.get("POSTGRES_B_FDW_HOST") or "postgres-b"
+    # Seen from PostgreSQL A on M1, B is usually the same Tailscale address the scripts use.
+    host = settings.get("POSTGRES_B_FDW_HOST") or require(settings, "POSTGRES_B_CLIENT_HOST")
     remote_port = port(settings, "POSTGRES_B_FDW_PORT", 5432)
     database = settings.get("POSTGRES_B_DB") or BRANCHES["b"][1]
     username, password_field, _ = LOGINS["b"]["fdw"]

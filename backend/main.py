@@ -285,6 +285,7 @@ def create_app(settings=None) -> FastAPI:
             yield
         finally:
             application.state.runtime.redis.close()
+            application.state.runtime.database.close()
 
     application = FastAPI(title="CinemaBooking API", lifespan=lifespan)
     origins = [origin.strip() for origin in (settings.get("API_CORS_ORIGINS") or "").split(",") if origin.strip()]

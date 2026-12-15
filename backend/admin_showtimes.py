@@ -1,6 +1,7 @@
 from datetime import timedelta
 from uuid import UUID
 
+import psycopg
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from scripts import db
@@ -70,14 +71,17 @@ class AdminShowtimes:
                     raise ApiError(422, "INVALID_INPUT", "Giờ kết thúc nằm ngoài khoảng ngày hợp lệ.") from error
                 validate_slot(conn, data.room_id, starts_at, ends_at, showtime_id)
                 values = (data.room_id, data.movie_id, starts_at, ends_at)
-                if current is None:
-                    showtime_id = conn.execute("""
-                        INSERT INTO cinema.showtimes (room_id, movie_id, starts_at, ends_at)
-                        VALUES (%s, %s, %s, %s) RETURNING id
-                    """, values).fetchone()["id"]
-                    add_seats(conn, showtime_id, data)
-                else:
-                    update_showtime(conn, showtime_id, data, values, current["room_id"])
+                try:
+                    if current is None:
+                        showtime_id = conn.execute("""
+                            INSERT INTO cinema.showtimes (room_id, movie_id, starts_at, ends_at)
+                            VALUES (%s, %s, %s, %s) RETURNING id
+                        """, values).fetchone()["id"]
+                        add_seats(conn, showtime_id, data)
+                    else:
+                        update_showtime(conn, showtime_id, data, values, current["room_id"])
+                except psycopg.errors.ExclusionViolation as error:
+                    raise overlap() from error
                 return read_showtimes(conn, showtime_id)[0]
 
     def cancel(self, branch: Branch, showtime_id: UUID):
@@ -161,7 +165,11 @@ def validate_slot(conn, room_id, starts_at, ends_at, showtime_id):
         WHERE room_id = %s AND canceled_at IS NULL AND starts_at < %s AND ends_at > %s
             AND (%s::uuid IS NULL OR id <> %s)
     """, (room_id, ends_at, starts_at, showtime_id, showtime_id)).fetchone() is not None:
-        raise ApiError(409, "SHOWTIME_OVERLAP", "Phòng đã có suất chiếu trong khung giờ này.")
+        raise overlap()
+
+
+def overlap():
+    return ApiError(409, "SHOWTIME_OVERLAP", "Phòng đã có suất chiếu trong khung giờ này.")
 
 
 def add_seats(conn, showtime_id, data):

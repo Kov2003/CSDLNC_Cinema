@@ -1,6 +1,0 @@
-**
-!backend/*.py
-!backend/requirements.txt
-!scripts/db.py
-!scripts/requirements-db.txt
-!infra/redis/*.lua

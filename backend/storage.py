@@ -2,7 +2,8 @@ from contextlib import contextmanager
 from uuid import UUID
 
 import psycopg
-from psycopg.rows import dict_row
+from psycopg.rows import dict_row, tuple_row
+from psycopg_pool import ConnectionPool
 
 from scripts import db
 
@@ -10,19 +11,42 @@ from .models import ApiError, Branch
 
 
 BRANCH_NODES = {code: node for node, (code, _, _) in db.BRANCHES.items()}
+POOL_PURPOSES = (("a", "api"), ("b", "api"), ("a", "report"))
+
+
+def pool_size(settings):
+    value = settings.get("DB_POOL_MAX_SIZE") or "10"
+    if not value.isascii() or not value.isdecimal() or not 1 <= int(value) <= 100:
+        raise ValueError("DB_POOL_MAX_SIZE must be an integer from 1 to 100.")
+    return int(value)
 
 
 class Database:
     def __init__(self, settings):
         self.settings = settings
-        for node in BRANCH_NODES.values():
-            db.require(settings, f"POSTGRES_{node.upper()}_API_PASSWORD")
-        db.require(settings, "POSTGRES_A_REPORT_PASSWORD")
+        max_size = pool_size(settings)
+        # Open in the background so the API starts while a branch node is still down.
+        self.pools = {
+            (node, purpose): ConnectionPool(
+                kwargs=db.connection_options(settings, node, purpose),
+                min_size=1, max_size=max_size, timeout=4, reconnect_timeout=10,
+                check=ConnectionPool.check_connection, name=f"{node}-{purpose}", open=False,
+            )
+            for node, purpose in POOL_PURPOSES
+        }
+        for pool in self.pools.values():
+            pool.open(wait=False)
+
+    def close(self):
+        for pool in self.pools.values():
+            pool.close()
 
     @contextmanager
     def transaction(self, branch: Branch, *, purpose="api", snapshot=False):
         node = BRANCH_NODES[branch]
-        with db.connect(self.settings, node, purpose) as conn:
+        with self.pools[node, purpose].connection() as conn:
+            # Pooled connections keep the row factory of their previous transaction.
+            conn.row_factory = tuple_row
             if snapshot:
                 conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             try:

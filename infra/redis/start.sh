@@ -45,7 +45,8 @@ validate_password REDIS_SENTINEL_PASSWORD "${REDIS_SENTINEL_PASSWORD:-}"
 validate_host REDIS_ANNOUNCE_HOST "${REDIS_ANNOUNCE_HOST:-}"
 validate_port REDIS_ANNOUNCE_PORT "${REDIS_ANNOUNCE_PORT:-}"
 
-config_file=/data/redis-ha.conf
+data_dir=${REDIS_DATA_DIR:-/var/lib/cinemabooking/redis}
+config_file=$data_dir/redis-ha.conf
 upstream_host=
 upstream_port=
 case "$REDIS_ROLE" in
@@ -70,10 +71,11 @@ elif [ "$REDIS_ROLE" = replica ]; then
 fi
 
 umask 077
-next_config=$(mktemp /data/redis-ha.conf.XXXXXX)
+next_config=$(mktemp "$data_dir/redis-ha.conf.XXXXXX")
 trap 'rm -f "$next_config"' 0
 {
-    printf '%s\n' 'bind 0.0.0.0' 'protected-mode yes' 'dir /data' 'appendonly yes'
+    printf '%s\n' 'bind 0.0.0.0' 'protected-mode yes' 'appendonly yes'
+    printf 'port %s\ndir %s\n' "$REDIS_ANNOUNCE_PORT" "$data_dir"
     printf '%s\n' 'user default reset'
     printf 'user cinema_admin on >%s ~* resetchannels +@all\n' "$REDIS_ADMIN_PASSWORD"
     printf 'user cinema_sentinel on >%s resetchannels &__sentinel__:hello +multi +slaveof +ping +exec +subscribe +config|rewrite +role +publish +info +client|setname +client|kill +script|kill\n' "$REDIS_SENTINEL_PASSWORD"
@@ -88,8 +90,6 @@ trap 'rm -f "$next_config"' 0
     fi
 } > "$next_config"
 
-# The official entrypoint prepares /data and runs Redis as the redis user.
-chown redis:redis /data "$next_config"
 mv -f "$next_config" "$config_file"
 trap - 0
-exec docker-entrypoint.sh redis-server "$config_file"
+exec redis-server "$config_file"

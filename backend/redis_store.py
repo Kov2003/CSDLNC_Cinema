@@ -20,12 +20,24 @@ def hold_keys(showtime_id, seat_ids):
     return [f"hold:{showtime_id}:{seat_id}" for seat_id in seat_ids]
 
 
+def timeout_seconds(settings):
+    value = settings.get("REDIS_TIMEOUT_SECONDS") or "2"
+    try:
+        timeout = float(value)
+    except ValueError as error:
+        raise ValueError("REDIS_TIMEOUT_SECONDS must be a number from 0.1 to 30.") from error
+    if not 0.1 <= timeout <= 30:
+        raise ValueError("REDIS_TIMEOUT_SECONDS must be a number from 0.1 to 30.")
+    return timeout
+
+
 def connection_options(settings, username, password_field):
+    timeout = timeout_seconds(settings)
     return dict(
         username=username,
         password=db.require(settings, password_field),
-        socket_connect_timeout=0.7,
-        socket_timeout=0.7,
+        socket_connect_timeout=timeout,
+        socket_timeout=timeout,
         retry=Retry(NoBackoff(), 0),
         decode_responses=True,
         protocol=2,
@@ -35,10 +47,9 @@ def connection_options(settings, username, password_field):
 
 def redis_client(settings, node, username, password_field):
     prefix = f"REDIS_{node.upper()}"
-    default_port = 6379 if node == "primary" else 6380
     return Redis(
-        host=settings.get(f"{prefix}_CLIENT_HOST") or "127.0.0.1",
-        port=db.port(settings, f"{prefix}_HOST_PORT", default_port),
+        host=db.require(settings, f"{prefix}_CLIENT_HOST"),
+        port=db.port(settings, f"{prefix}_HOST_PORT", 6379),
         **connection_options(settings, username, password_field),
     )
 
@@ -50,21 +61,13 @@ class PrimaryConnectionPool(SentinelConnectionPool):
         return super().get_connection(*args, **kwargs)
 
 
-class LoopbackSentinel(Sentinel):
-    def discover_master(self, service_name):
-        host, port = super().discover_master(service_name)
-        return ("127.0.0.1" if host == "host.docker.internal" else host), port
-
-
 def redis_sentinel(settings):
-    hosts = [settings.get(name) for name in ("NODE_A_IP", "NODE_REDIS_PRIMARY_IP", "NODE_REDIS_REPLICA_IP")]
+    # One Sentinel runs on each of M1, M3 and M4; a quorum of 2 survives the loss of any one.
     endpoints = [
-        (host or "127.0.0.1", db.port(settings, f"REDIS_SENTINEL_{index}_PORT", 26378 + index))
-        for index, host in enumerate(hosts, 1)
+        (db.require(settings, f"REDIS_SENTINEL_{index}_HOST"), db.port(settings, f"REDIS_SENTINEL_{index}_PORT", 26379))
+        for index in (1, 2, 3)
     ]
-    # A native local API reaches the ports published on Windows loopback.
-    sentinel_class = Sentinel if any(hosts) else LoopbackSentinel
-    return sentinel_class(
+    return Sentinel(
         endpoints,
         min_other_sentinels=1,
         sentinel_kwargs=connection_options(settings, "cinema_health", "REDIS_HEALTH_PASSWORD"),

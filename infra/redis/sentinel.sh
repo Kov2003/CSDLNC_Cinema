@@ -40,13 +40,19 @@ validate_endpoint REDIS_SENTINEL_PRIMARY "${REDIS_SENTINEL_PRIMARY_HOST:-}" "${R
 validate_endpoint REDIS_SENTINEL_ANNOUNCE "${REDIS_SENTINEL_ANNOUNCE_HOST:-}" "${REDIS_SENTINEL_ANNOUNCE_PORT:-}"
 
 umask 077
-config_file=/data/sentinel.conf
+data_dir=${REDIS_DATA_DIR:-/var/lib/cinemabooking/sentinel}
+config_file=$data_dir/sentinel.conf
+down_after=${REDIS_SENTINEL_DOWN_AFTER_MS:-5000}
+case "$down_after" in
+    ''|*[!0-9]*) echo 'REDIS_SENTINEL_DOWN_AFTER_MS must be a number of milliseconds.' >&2; exit 1 ;;
+esac
 if [ ! -e "$config_file" ]; then
     # Keep Sentinel's elected primary, epochs and known peers on subsequent starts.
-    next_config=$(mktemp /data/sentinel.conf.XXXXXX)
+    next_config=$(mktemp "$data_dir/sentinel.conf.XXXXXX")
     trap 'rm -f "$next_config"' 0
     {
-        printf '%s\n' 'bind 0.0.0.0' 'protected-mode yes' 'port 26379' 'dir /data'
+        printf '%s\n' 'bind 0.0.0.0' 'protected-mode yes'
+        printf 'port %s\ndir %s\n' "$REDIS_SENTINEL_ANNOUNCE_PORT" "$data_dir"
         printf '%s\n' 'user default reset'
         printf 'user cinema_sentinel on >%s &* +@all\n' "$REDIS_SENTINEL_PASSWORD"
         printf 'user cinema_health on >%s +auth +client|getname +client|id +client|setname +command +hello +ping +role +sentinel|get-master-addr-by-name +sentinel|master +sentinel|myid +sentinel|replicas +sentinel|sentinels +sentinel|masters +sentinel|ckquorum\n' "$REDIS_HEALTH_PASSWORD"
@@ -55,11 +61,11 @@ if [ ! -e "$config_file" ]; then
         printf 'sentinel announce-ip %s\nsentinel announce-port %s\n' "$REDIS_SENTINEL_ANNOUNCE_HOST" "$REDIS_SENTINEL_ANNOUNCE_PORT"
         printf 'sentinel monitor cinema-redis %s %s 2\n' "$REDIS_SENTINEL_PRIMARY_HOST" "$REDIS_SENTINEL_PRIMARY_PORT"
         printf 'sentinel auth-user cinema-redis cinema_sentinel\nsentinel auth-pass cinema-redis %s\n' "$REDIS_SENTINEL_PASSWORD"
-        printf '%s\n' 'sentinel down-after-milliseconds cinema-redis 3000' 'sentinel failover-timeout cinema-redis 15000'
+        printf 'sentinel down-after-milliseconds cinema-redis %s\n' "$down_after"
+        printf '%s\n' 'sentinel failover-timeout cinema-redis 30000'
     } > "$next_config"
-    chown redis:redis /data "$next_config"
     mv -f "$next_config" "$config_file"
     trap - 0
 fi
 
-exec docker-entrypoint.sh redis-server "$config_file" --sentinel
+exec redis-server "$config_file" --sentinel
