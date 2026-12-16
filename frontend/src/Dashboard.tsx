@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
-import { BRANCH_NAMES, dateTime, money, request, type Branch } from "./api";
-import { RequestError, ScopeSelect, useViewData, type Scope } from "./reporting";
+import { BRANCH_NAMES, dateTime, money, request, requestReport, type Branch } from "./api";
+import { MissingBranches, RequestError, ScopeSelect, useViewData, type Scope } from "./reporting";
 
 type RevenueRow = {
   branch_code: Branch;
@@ -105,7 +105,7 @@ export function Dashboard({ token }: { token: string }) {
   const [scope, setScope] = useState<Scope>("all");
   const loadRevenue = useCallback((signal: AbortSignal) => {
     const params = scope === "all" ? "" : `?branch=${scope}`;
-    return request<RevenueRow[]>(`/reports/revenue${params}`, { token, signal });
+    return requestReport<RevenueRow[]>(`/reports/revenue${params}`, { token, signal });
   }, [scope, token]);
   const loadHealth = useCallback((signal: AbortSignal) => request<Health>("/health/nodes", { signal }), []);
   const revenue = useViewData(loadRevenue);
@@ -123,10 +123,11 @@ export function Dashboard({ token }: { token: string }) {
         </div>
         {revenue.query.status === "loading" && <p className="panel p-5 text-muted" role="status">Đang tải doanh thu…</p>}
         {revenue.query.status === "error" && <RequestError message={revenue.query.message} onRetry={revenue.refresh} />}
-        {revenue.query.status === "ready" && (revenue.query.data.length ? (
+        {revenue.query.status === "ready" && <MissingBranches branches={revenue.query.data.missing} />}
+        {revenue.query.status === "ready" && (revenue.query.data.data.length ? (
           <>
-            <RevenueSummary rows={revenue.query.data} />
-            <BranchRevenue rows={revenue.query.data} />
+            <RevenueSummary rows={revenue.query.data.data} />
+            <BranchRevenue rows={revenue.query.data.data} />
           </>
         ) : <p className="panel p-5 text-muted">Chưa có đơn xác nhận trong phạm vi này.</p>)}
       </section>

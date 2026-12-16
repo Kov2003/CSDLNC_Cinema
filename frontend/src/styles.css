@@ -59,6 +59,7 @@ select.field {
 }
 .notice { border: 1px solid #345b51; color: #a0e9cf; background: #172e29; border-radius: 8px; padding: .65rem .75rem; font-size: .9rem; line-height: 1.45; }
 .notice-error { border-color: #784a48; color: #ffc5bf; background: #392323; }
+.notice-warning { border-color: #7a6334; color: #fbe3a6; background: #33291a; }
 .page-main { padding-block: 27px 60px; }
 .panel { border: 1px solid var(--color-line); border-radius: 14px; background: var(--color-surface); padding: 20px; min-width: 0; }
 .panel h2 { display: flex; gap: .55rem; align-items: center; }

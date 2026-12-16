@@ -60,6 +60,17 @@ export function ScopeSelect({ label, value, onChange }: {
   );
 }
 
+export function MissingBranches({ branches }: { branches: Branch[] }) {
+  if (!branches.length) return null;
+  const names = branches.map((branch) => BRANCH_NAMES[branch]).join(", ");
+  return (
+    <p className="notice notice-warning" role="status">
+      Thiếu dữ liệu chi nhánh {names}: node PostgreSQL của chi nhánh đang mất kết nối. Số liệu dưới đây
+      chỉ gồm các chi nhánh còn lại.
+    </p>
+  );
+}
+
 export function RequestError({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
     <div className="notice notice-error flex flex-wrap items-center justify-between gap-3" role="alert">

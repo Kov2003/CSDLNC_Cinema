@@ -64,11 +64,35 @@ Muốn xem lại, các file vẫn còn trong lịch sử git.
   mỗi bước cài đặt.
 - Thay đổi chưa commit. Sau khi commit và push, các thành viên chỉ cần `git pull`.
 
+## Báo cáo toàn hệ thống khi B mất kết nối
+
+**Trước đây:** `GET /reports/revenue` và `GET /bookings/history` (không truyền `branch`) query view
+`cinema.global_*` trên A, view này `UNION ALL` với bảng ngoại của B qua `postgres_fdw`. Khi B tắt,
+cả câu query lỗi, API trả 503 "Node PostgreSQL chưa sẵn sàng" (dễ hiểu nhầm là A lỗi), và trang
+báo cáo không hiện gì, kể cả phần dữ liệu Cần Thơ vẫn còn trên A.
+
+**Bây giờ:** báo cáo vẫn chạy, nhưng chỉ gồm chi nhánh còn sống và có đánh dấu rõ.
+
+| File | Thay đổi |
+|---|---|
+| `backend/catalog.py` | Thêm `global_report()`: chạy query `global` trong một SAVEPOINT. Nếu FDW lỗi (lỗi `OperationalError` do server A báo, ví dụ 08001 không kết nối được B), rollback về savepoint, chạy lại bằng query `local` của A trên cùng kết nối và trả kèm `["HCM"]`. Nếu chính kết nối tới A hỏng (lỗi không có SQLSTATE), lỗi vẫn được ném ra như cũ (503). `revenue` và `history` trả `(rows, missing)`. |
+| `backend/main.py` | Hai route trên gắn header `X-Missing-Branches: HCM` khi thiếu dữ liệu. JSON giữ nguyên cấu trúc. Header được thêm vào `expose_headers` của CORS. |
+| `frontend/src/api.ts` | Tách phần gửi request thành `send()`. Thêm `requestReport()`, trả `{ data, missing }` với `missing` đọc từ header. `request()` dùng như cũ. |
+| `frontend/src/reporting.tsx`, `styles.css` | Component `MissingBranches` và class `.notice-warning`: dòng cảnh báo màu vàng. |
+| `frontend/src/Dashboard.tsx`, `History.tsx` | Gọi `requestReport()`, hiện cảnh báo phía trên bảng khi thiếu chi nhánh. |
+
+Lệnh `db.py report global ...` **cố ý giữ nguyên** (vẫn lỗi khi B tắt), để demo đối chiếu "truy vấn
+phân tán thuần" với "ứng dụng có xử lý lỗi nút".
+
+**Lập luận CAP cho báo cáo:**
+- Báo cáo chỉ đọc nên ưu tiên **Availability**: trả số liệu thiếu nhưng đánh dấu rõ.
+- Đặt vé HCM vẫn **từ chối** khi B tắt, tức ưu tiên **Consistency**: ghế HCM chỉ nằm trên B, bán
+  khi không có B có thể bán trùng.
+- Mất A thì mất cả đăng nhập (mật khẩu chỉ lưu trên A) và FDW: A là điểm lỗi đơn của thiết kế.
+
 ## Việc nên làm tiếp (chưa làm)
 
-- **Báo cáo toàn hệ thống khi B mất kết nối:** hiện `revenue` và `history` phạm vi `global` trả lỗi
-  khi FDW không tới được B. Nên trả dữ liệu cục bộ của CT kèm cờ `partial` và tên nút thiếu. Đây
-  là phần "xử lý lỗi khi một nút bị ngắt kết nối" trong tiêu chí chấm, và là chất liệu tốt cho phần
-  phân tích CAP.
+- **Báo lỗi nhanh khi B đã biết là chết:** mỗi lần gọi báo cáo vẫn chờ khoảng 4 s cho FDW hết
+  `connect_timeout`. Có thể nhớ trạng thái "B chết" vài giây để bỏ qua FDW (circuit breaker).
 - **Đo hiệu năng:** chạy `db.py report local|global ... --explain` qua Tailscale, kết hợp độ trễ
   `preflight.py` in ra, để có số liệu "truy vấn cục bộ và truy vấn phân tán" cho báo cáo.

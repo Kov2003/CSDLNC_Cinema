@@ -156,14 +156,22 @@ def confirm(
     return runtime.bookings.confirm(data.branch, user, data.hold_id, key)
 
 
+def report_rows(response: Response, result):
+    rows, missing = result
+    if missing:
+        # The rows are still valid, but only cover the branches whose node answered.
+        response.headers["X-Missing-Branches"] = ",".join(missing)
+    return rows
+
+
 @router.get("/bookings/history", response_model=list[HistoryEntry])
-def history(user: UserDep, runtime: RuntimeDep, branch: Branch | None = None):
-    return runtime.catalog.history(user, branch)
+def history(response: Response, user: UserDep, runtime: RuntimeDep, branch: Branch | None = None):
+    return report_rows(response, runtime.catalog.history(user, branch))
 
 
 @router.get("/reports/revenue", response_model=list[Revenue])
-def revenue(user: UserDep, runtime: RuntimeDep, branch: Branch | None = None):
-    return runtime.catalog.revenue(user, branch)
+def revenue(response: Response, user: UserDep, runtime: RuntimeDep, branch: Branch | None = None):
+    return report_rows(response, runtime.catalog.revenue(user, branch))
 
 
 @admin_router.get("/movies")
@@ -292,7 +300,8 @@ def create_app(settings=None) -> FastAPI:
     if origins:
         application.add_middleware(
             CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST", "PATCH", "DELETE"],
-            allow_headers=["Authorization", "Content-Type", "Idempotency-Key"], expose_headers=["X-Cache"],
+            allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
+            expose_headers=["X-Cache", "X-Missing-Branches"],
         )
     application.include_router(router)
     application.include_router(admin_router)

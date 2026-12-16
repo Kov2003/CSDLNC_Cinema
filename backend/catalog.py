@@ -1,5 +1,7 @@
+import logging
 from uuid import UUID
 
+import psycopg
 from pydantic import TypeAdapter, ValidationError
 from redis.exceptions import RedisError
 
@@ -10,6 +12,7 @@ from .redis_store import RedisStore, hold_keys
 from .storage import Database, active_account, showtime_row
 
 
+LOGGER = logging.getLogger(__name__)
 MOVIES = TypeAdapter(list[Movie])
 
 
@@ -98,23 +101,36 @@ class Catalog:
             )
         return SeatMap(branch=branch, showtime_id=showtime_id, redis_available=redis_available, seats=rows)
 
+    def global_report(self, name, parameters=None) -> tuple[list[dict], list[Branch]]:
+        """Run a report across both branches; without B, return CT's rows and the missing branch."""
+        with self.database.transaction("CT", purpose="report") as reporter:
+            try:
+                # The savepoint keeps the transaction usable after postgres_fdw fails.
+                with reporter.transaction():
+                    return reporter.execute(db.report_query("global", name), parameters).fetchall(), []
+            except psycopg.OperationalError as error:
+                # Errors raised by server A carry a SQLSTATE; a broken link to A itself does not.
+                if error.sqlstate is None:
+                    raise
+                LOGGER.warning("Report %s without HCM: FDW failed with SQLSTATE %s", name, error.sqlstate)
+            return reporter.execute(db.report_query("local", name), parameters).fetchall(), ["HCM"]
+
     def history(self, user_id: UUID, branch: Branch | None):
+        missing = []
         if branch is None:
             with self.database.transaction("CT") as conn:
                 active_account(conn, user_id)
-            with self.database.transaction("CT", purpose="report") as conn:
-                rows = conn.execute(db.report_query("global", "history"), (user_id,)).fetchall()
+            rows, missing = self.global_report("history", (user_id,))
         else:
             with self.database.transaction(branch) as conn:
                 active_account(conn, user_id)
                 rows = conn.execute(db.report_query("local", "history"), (user_id,)).fetchall()
-        return [{**row, "branch": row["branch_code"]} for row in rows]
+        return [{**row, "branch": row["branch_code"]} for row in rows], missing
 
     def revenue(self, user_id: UUID, branch: Branch | None):
         with self.database.transaction(branch or "CT") as conn:
             if active_account(conn, user_id)["role"] != "ADMIN":
                 raise ApiError(403, "ADMIN_REQUIRED", "Báo cáo doanh thu dành cho tài khoản quản trị.")
             if branch is not None:
-                return conn.execute(db.report_query("local", "revenue")).fetchall()
-        with self.database.transaction("CT", purpose="report") as reporter:
-            return reporter.execute(db.report_query("global", "revenue")).fetchall()
+                return conn.execute(db.report_query("local", "revenue")).fetchall(), []
+        return self.global_report("revenue")

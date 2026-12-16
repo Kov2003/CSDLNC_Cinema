@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
-import { BRANCH_NAMES, dateTime, money, request, type Branch } from "./api";
-import { RequestError, ScopeSelect, useViewData, type Scope } from "./reporting";
+import { BRANCH_NAMES, dateTime, money, request, requestReport, type Branch } from "./api";
+import { MissingBranches, RequestError, ScopeSelect, useViewData, type Scope } from "./reporting";
 
 type HistoryRow = {
   booking_id: string;
@@ -18,7 +18,7 @@ export function History({ token }: { token: string }) {
   const [scope, setScope] = useState<Scope>("all");
   const loadHistory = useCallback((signal: AbortSignal) => {
     const params = scope === "all" ? "" : `?branch=${scope}`;
-    return request<HistoryRow[]>(`/bookings/history${params}`, { token, signal });
+    return requestReport<HistoryRow[]>(`/bookings/history${params}`, { token, signal });
   }, [scope, token]);
   const loadTitles = useCallback(async (signal: AbortSignal) => {
     const branches: Branch[] = scope === "all" ? ["CT", "HCM"] : [scope];
@@ -46,9 +46,10 @@ export function History({ token }: { token: string }) {
         <p className="panel p-5 text-muted" role="status">Đang tải lịch sử đặt vé…</p>
       )}
       {history.query.status === "error" && <RequestError message={history.query.message} onRetry={history.refresh} />}
-      {history.query.status === "ready" && (history.query.data.length ? (
+      {history.query.status === "ready" && <MissingBranches branches={history.query.data.missing} />}
+      {history.query.status === "ready" && (history.query.data.data.length ? (
         <ul className="grid gap-3" aria-label="Đơn đã xác nhận">
-          {history.query.data.map((booking) => {
+          {history.query.data.data.map((booking) => {
             const title = titles.query.status === "ready"
               ? titles.query.data.get(`${booking.branch}:${booking.movie_id}`)
               : undefined;

@@ -54,7 +54,22 @@ export class ApiError extends Error {
   }
 }
 
-export async function request<T>(path: string, options: RequestInit & { token?: string } = {}): Promise<T> {
+type RequestOptions = RequestInit & { token?: string }
+export type Report<T> = { data: T; missing: Branch[] }
+
+export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  return (await send<T>(path, options)).data
+}
+
+/** Cross-branch report: `missing` lists branches whose node did not answer, so `data` covers only the rest. */
+export async function requestReport<T>(path: string, options: RequestOptions = {}): Promise<Report<T>> {
+  const { data, response } = await send<T>(path, options)
+  const header = response.headers.get('X-Missing-Branches') ?? ''
+  const missing = header.split(',').filter((code): code is Branch => code in BRANCH_NAMES)
+  return { data, missing }
+}
+
+async function send<T>(path: string, options: RequestOptions): Promise<{ data: T; response: Response }> {
   const { token, ...init } = options
   const headers = new Headers(init.headers)
   if (init.body) headers.set('Content-Type', 'application/json')
@@ -72,5 +87,5 @@ export async function request<T>(path: string, options: RequestInit & { token?: 
     throw new ApiError(response.status, data?.detail?.code ?? 'REQUEST_FAILED',
       data?.detail?.message ?? 'Dịch vụ chưa sẵn sàng. Vui lòng thử lại.')
   }
-  return data as T
+  return { data: data as T, response }
 }
