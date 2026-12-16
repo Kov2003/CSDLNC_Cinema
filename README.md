@@ -16,7 +16,9 @@ Redis và Sentinel chạy trong Ubuntu WSL.
 | M3 | WSL: Redis Primary, Redis Sentinel 2 | Khóa giữ ghế có TTL, cache danh sách phim |
 | M4 | WSL: Redis Replica, Redis Sentinel 3 | Bản sao Redis, được Sentinel nâng lên Primary khi M3 lỗi |
 
-Cách cài đặt từng máy: xem [TRIEN_KHAI.md](TRIEN_KHAI.md).
+Cài từ đầu: mỗi máy chạy một script trong PowerShell Administrator, ví dụ
+`powershell -ExecutionPolicy Bypass -File setup\M2.ps1`. Thứ tự phối hợp giữa 4 máy và các bước
+chi tiết: xem [TRIEN_KHAI.md](TRIEN_KHAI.md). Bản tóm tắt lệnh: [setup.txt](setup.txt).
 
 ```
 Trình duyệt ──► web :8080 (/api) ──► FastAPI ──┬─► PostgreSQL A (CT)  ──postgres_fdw──► PostgreSQL B
@@ -45,6 +47,7 @@ Trình duyệt ──► web :8080 (/api) ──► FastAPI ──┬─► Post
 | `database/migrations/` | Schema, áp theo thứ tự và lưu checksum trong `cinema.schema_migrations` |
 | `database/seeds/` | Dữ liệu demo và lịch chiếu |
 | `database/reports/fdw.sql` | Bảng ngoại và view toàn hệ thống trên A |
+| `setup/` | Script cài từ đầu cho từng máy (`M1.ps1` đến `M4.ps1`), chia sẻ `.env`, khởi động hệ thống |
 | `infra/postgres/setup-node.ps1` | Dựng PostgreSQL A hoặc B trên Windows: user, database UTF8, pg_hba, firewall |
 | `infra/redis/` | Script Lua giữ ghế; `install-node.sh` cài Redis/Sentinel thành dịch vụ systemd trong WSL |
 | `scripts/init_env.py` | Tạo `.env` và tự sinh mật khẩu |

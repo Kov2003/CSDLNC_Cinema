@@ -24,25 +24,61 @@ Trình duyệt ─► M1 web :8080 ─► API ─┬─► PostgreSQL A (M1) ─
                                     └─► Sentinel 1/2/3 ─► Redis Primary (M3) ──replication──► Replica (M4)
 ```
 
-## 2. Quy trình chung (làm theo thứ tự)
+## 2. Cài từ đầu bằng script (cách nên dùng)
 
-1. **Mỗi người** lấy mã nguồn: `git clone https://github.com/Kov2003/CSDLNC_Cinema.git` (hoặc
-   `git pull` nếu đã có).
-2. **M1, M3, M4** cài Ubuntu WSL và Tailscale trong WSL (mục 3), rồi gửi IP WSL cho người giữ `.env`.
-3. **Mỗi người** gửi IP Windows (`tailscale ip -4` trong PowerShell) cho người giữ `.env`.
-4. **Một người** (nên là M1) tạo `.env`:
+Mỗi máy có một script trong thư mục `setup/`, tự cài mọi thứ còn thiếu:
+
+| Máy | Script | Tự cài |
+|---|---|---|
+| M1 | `setup\M1.ps1` | PostgreSQL 16, Python 3.12, Node.js, Ubuntu WSL, Tailscale trong WSL, Sentinel 1, tạo `.env`, build API và web, tạo schema và dữ liệu trên A và B |
+| M2 | `setup\M2.ps1` | PostgreSQL 16, cấu hình node B |
+| M3 | `setup\M3.ps1` | Ubuntu WSL, Tailscale trong WSL, Redis Primary, Sentinel 2 |
+| M4 | `setup\M4.ps1` | Ubuntu WSL, Tailscale trong WSL, Redis Replica, Sentinel 3 |
+
+**Cách chạy:** mở PowerShell bằng **Run as Administrator**, vào thư mục repo, chạy
+`powershell -ExecutionPolicy Bypass -File setup\M2.ps1` (đổi tên theo máy).
+
+Script **dừng có chủ đích** ở những chỗ cần người làm, và in ra việc cần làm:
+- khởi động lại máy sau khi cài WSL,
+- mở Ubuntu lần đầu để tạo user,
+- đăng nhập Tailscale trong Ubuntu,
+- chờ file `.env`.
+
+Làm xong thì **chạy lại đúng lệnh đó**. Bước nào xong rồi sẽ được bỏ qua. Lần đầu cài PostgreSQL,
+script hỏi mật khẩu cho user `postgres`; hãy nhớ mật khẩu này vì các lần chạy sau sẽ hỏi lại.
+
+### Thứ tự phối hợp
+
+1. **Mỗi người** cài Tailscale cho Windows và đăng nhập (đã xong). Cài Git rồi lấy mã nguồn:
+   `winget install Git.Git`, sau đó `git clone https://github.com/Kov2003/CSDLNC_Cinema.git`
+   và `git switch <nhánh triển khai>`.
+2. **M2, M3, M4** chạy script của mình. Script cài xong phần đầu thì dừng và in một dòng như
+   `M2_IP=100.x.y.z` hoặc `M3_WSL_IP=100.x.y.z`. **Gửi dòng đó cho M1.**
+3. **M1** chạy `setup\M1.ps1`. Khi tới bước `.env`, nhập 3 IP vừa nhận. Script tự sinh mọi mật khẩu.
+4. **M1** mở thêm một cửa sổ Administrator và chạy `setup\share-env.ps1`. Script in ra lệnh cho
+   các máy khác.
+5. **M2, M3 (trước), M4 (sau)** chạy lại script của mình kèm IP M1, để tải `.env` và cài nốt:
    ```powershell
-   python scripts/init_env.py --m1 <IP M1> --m2 <IP M2> --m1-wsl <IP WSL M1> --m3-wsl <IP WSL M3> --m4-wsl <IP WSL M4>
+   powershell -ExecutionPolicy Bypass -File setup\M3.ps1 -EnvFrom <IP M1>
    ```
-   Script tự sinh mọi mật khẩu. Gửi file cho 3 máy kia qua Taildrop (không dán mật khẩu vào nhóm chat):
-   ```powershell
-   tailscale file cp .env <tên-máy-trong-tailnet>:
-   ```
-   Trên Windows, file nhận được nằm trong thư mục **Downloads**. Chép nó vào thư mục gốc của repo.
-   Cả 4 máy dùng **cùng một** `.env`. Nếu sửa `.env`, phải gửi lại cho mọi máy.
-5. **M2** dựng PostgreSQL B, **M1** dựng PostgreSQL A (mục 4).
-6. **M3** cài Redis, xong mới đến **M4**, rồi tới Sentinel trên **M1** (mục 5).
-7. **M1** kiểm tra mọi nút, khởi tạo dữ liệu, chạy API và web (mục 6).
+   Cả 3 máy tải xong thì **M1 bấm Ctrl+C** để ngừng chia sẻ (`.env` chứa mọi mật khẩu).
+6. **M1** chạy lại `setup\M1.ps1`. Script kiểm tra 7 endpoint bằng `preflight.py`, rồi tạo schema,
+   dữ liệu demo, lịch chiếu 30 ngày tới và FDW trên cả A và B.
+7. **M1** chạy `setup\start-m1.ps1`. Script mở 3 cửa sổ: log Ubuntu (giữ Sentinel 1 chạy), API, web.
+
+Không dùng Taildrop (`tailscale file cp`) để gửi `.env`: Taildrop chỉ gửi được giữa các thiết bị
+cùng một tài khoản Tailscale, còn mỗi thành viên dùng tài khoản riêng.
+
+### Ngày demo
+
+| Máy | Việc cần làm |
+|---|---|
+| M2 | Bật máy. PostgreSQL tự chạy cùng Windows. |
+| M3, M4 | Chạy `setup\watch-redis.ps1` và **để cửa sổ mở**. Lệnh này khởi động Ubuntu (Redis tự chạy) và hiện log. |
+| M1 | Chạy `setup\start-m1.ps1` |
+
+Các mục 3 đến 6 dưới đây mô tả từng bước mà script làm, để tự làm bằng tay hoặc gỡ lỗi khi script
+báo lỗi.
 
 ## 3. Ubuntu WSL và Tailscale trong WSL (M1, M3, M4)
 
@@ -153,8 +189,8 @@ Máy khác không có venv vẫn kiểm tra được cổng bằng `python scrip
 
 ## 7. Thứ tự bật máy trong buổi demo
 
-M2 và M1 (PostgreSQL tự chạy) → M3 (mở Ubuntu) → M4 (mở Ubuntu) → Ubuntu trên M1 →
-`preflight.py` → API → web. Tắt chế độ ngủ trên cả 4 máy:
+M2 và M1 (PostgreSQL tự chạy) → M3 rồi M4 (`setup\watch-redis.ps1`) → M1 (`setup\start-m1.ps1`,
+script này mở luôn Ubuntu cho Sentinel 1). Tắt chế độ ngủ trên cả 4 máy:
 `powercfg /change standby-timeout-ac 0`.
 
 ## 8. Kịch bản minh họa lỗi nút
@@ -165,12 +201,18 @@ M2 và M1 (PostgreSQL tự chạy) → M3 (mở Ubuntu) → M4 (mở Ubuntu) →
 | `sudo systemctl start cinema-redis` | M3 | M3 quay lại làm replica của M4. |
 | `Stop-Service postgresql-x64-16` (Administrator) | M2 | Chi nhánh CT vẫn đặt vé. HCM trả 503 `POSTGRES_UNAVAILABLE`. Dashboard và "Vé của tôi" (phạm vi toàn hệ thống) vẫn hiện số liệu CT, kèm cảnh báo vàng "Thiếu dữ liệu chi nhánh TP. Hồ Chí Minh". Lần đầu phải chờ khoảng 4 s cho FDW hết thời gian chờ. Trong 15 s tiếp theo (`REPORT_FDW_RETRY_SECONDS`), báo cáo trả ngay, không chờ nữa (circuit breaker). Đối chiếu: `db.py report global revenue` trên M1 vẫn lỗi, vì gọi FDW trực tiếp, không có xử lý lỗi nút. |
 | `Start-Service postgresql-x64-16` | M2 | API tự kết nối lại, không cần khởi động lại. Phần trạng thái node trên Dashboard tự làm mới mỗi 20 s. Báo cáo doanh thu thì tải lại trang: sau tối đa 15 s (hết thời gian chờ của circuit breaker), báo cáo hiện đủ CT và HCM, hết cảnh báo. |
-| `tailscale down` | M2 hoặc M4 | Giống như rút dây mạng của nút đó. |
+| `tailscale down` (PowerShell) | M2 | Giống như rút dây mạng của B. `tailscale up` để nối lại. |
+| `wsl -d Ubuntu-24.04 -u root --exec tailscale down` | M4 | Giống như rút dây mạng của Redis Replica (Tailscale của Redis nằm trong Ubuntu, không phải Windows). |
 
 ## 9. Lỗi thường gặp
 
 | Hiện tượng | Cách xử lý |
 |---|---|
+| Script báo `winget was not found` | Cài "App Installer" từ Microsoft Store rồi chạy lại. |
+| winget không cài được PostgreSQL | Tự cài PostgreSQL 16 từ trang EDB (cổng 5432, bỏ Stack Builder), rồi chạy lại script: script nhận ra bản đã cài. |
+| Quên mật khẩu user `postgres` | Gỡ PostgreSQL 16, xóa thư mục `C:\Program Files\PostgreSQL\16`, chạy lại script. Trên M1 thì phải chạy lại cả bước tạo dữ liệu (script tự làm). |
+| `Could not download .env` | M1 chưa chạy `setup\share-env.ps1`, đã bấm Ctrl+C, hoặc nhập sai IP M1 (dùng IP Windows của M1). |
+| `preflight` báo FAIL ở Redis/Sentinel dù M3, M4 đã cài xong | Cửa sổ log trên máy đó đã bị đóng nên Ubuntu tắt. Chạy lại `setup\watch-redis.ps1` và để cửa sổ mở. |
 | `preflight` báo `timed out` | Máy đích tắt Tailscale, sai IP trong `.env`, hoặc chưa mở firewall (chạy lại `setup-node.ps1`). |
 | `no pg_hba.conf entry` | Chạy lại `setup-node.ps1` trên máy PostgreSQL đó. |
 | `password authentication failed` | `.env` giữa các máy không giống nhau. Gửi lại cùng một file và chạy lại script cài đặt. |

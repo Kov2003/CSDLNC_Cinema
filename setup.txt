@@ -1,31 +1,33 @@
-Tóm tắt lệnh theo máy. Giải thích đầy đủ: TRIEN_KHAI.md
+Tóm tắt lệnh. Giải thích đầy đủ: TRIEN_KHAI.md, mục 2.
+Mọi lệnh chạy trong PowerShell "Run as Administrator", tại thư mục gốc của repo.
+Script dừng ở chỗ cần người làm (khởi động lại, tạo user Ubuntu, đăng nhập Tailscale, chờ .env):
+làm xong thì chạy lại ĐÚNG lệnh đó.
 
-### Tất cả: lấy mã nguồn và chép chung một file .env vào thư mục gốc repo
+### 0. Tất cả: lấy mã nguồn
+winget install Git.Git
 git clone https://github.com/Kov2003/CSDLNC_Cinema.git
-# Người giữ .env (M1):
-python scripts/init_env.py --m1 IP --m2 IP --m1-wsl IP --m3-wsl IP --m4-wsl IP
-tailscale file cp .env <may-nhan>:
+cd CSDLNC_Cinema
+git switch <nhánh triển khai>
 
-### M2 - PostgreSQL B (PowerShell Administrator)
-powershell -ExecutionPolicy Bypass -File infra\postgres\setup-node.ps1 -Node B
+### 1. M2, M3, M4: chạy lần đầu, gửi dòng IP in ra cho M1
+powershell -ExecutionPolicy Bypass -File setup\M2.ps1        # M2: PostgreSQL B
+powershell -ExecutionPolicy Bypass -File setup\M3.ps1        # M3: Redis Primary + Sentinel 2
+powershell -ExecutionPolicy Bypass -File setup\M4.ps1        # M4: Redis Replica + Sentinel 3
 
-### M3 - Redis Primary + Sentinel 2 (Ubuntu WSL)
-sudo sh infra/redis/install-node.sh M3
+### 2. M1: cài, nhập 3 IP để tạo .env, rồi chia sẻ .env (cửa sổ Administrator thứ hai)
+powershell -ExecutionPolicy Bypass -File setup\M1.ps1
+powershell -ExecutionPolicy Bypass -File setup\share-env.ps1
 
-### M4 - Redis Replica + Sentinel 3 (Ubuntu WSL, sau M3)
-sudo sh infra/redis/install-node.sh M4
+### 3. M2, M3 rồi M4: tải .env từ M1 và cài nốt (M1 bấm Ctrl+C khi cả 3 xong)
+powershell -ExecutionPolicy Bypass -File setup\M2.ps1 -EnvFrom <IP M1>
+powershell -ExecutionPolicy Bypass -File setup\M3.ps1 -EnvFrom <IP M1>
+powershell -ExecutionPolicy Bypass -File setup\M4.ps1 -EnvFrom <IP M1>
 
-### M1 - PostgreSQL A, Sentinel 1, dữ liệu, API, web
-powershell -ExecutionPolicy Bypass -File infra\postgres\setup-node.ps1 -Node A
-sudo sh infra/redis/install-node.sh M1                     # trong Ubuntu WSL
-python -m venv .venv
-.\.venv\Scripts\python -m pip install -r backend\requirements.txt
-.\.venv\Scripts\python scripts\preflight.py
-.\.venv\Scripts\python scripts\db.py migrate
-.\.venv\Scripts\python scripts\db.py seed
-.\.venv\Scripts\python -m scripts.programme --start 2026-12-06 --end 2026-12-31
-.\.venv\Scripts\python scripts\db.py configure-fdw
-.\.venv\Scripts\python scripts\db.py seed-demo-auth
-.\.venv\Scripts\python scripts\db.py report global revenue
-.\.venv\Scripts\python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --root-path /api
-cd frontend; pnpm install; pnpm build; pnpm serve
+### 4. M1: kiểm tra node, tạo dữ liệu trên A và B, chạy hệ thống
+powershell -ExecutionPolicy Bypass -File setup\M1.ps1
+powershell -ExecutionPolicy Bypass -File setup\start-m1.ps1
+
+### Ngày demo
+M2:      bật máy (PostgreSQL tự chạy)
+M3, M4:  powershell -ExecutionPolicy Bypass -File setup\watch-redis.ps1   (để cửa sổ mở)
+M1:      powershell -ExecutionPolicy Bypass -File setup\start-m1.ps1

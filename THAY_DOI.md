@@ -107,6 +107,32 @@ khoảng chờ đó:
 - Khi B lên lại, báo cáo đủ trở lại sau tối đa `REPORT_FDW_RETRY_SECONDS` giây.
 - Cấu hình mới trong `.env`: `REPORT_FDW_RETRY_SECONDS` (1 đến 3600 giây).
 
+## Script cài từ đầu cho từng máy (`setup/`)
+
+Mỗi máy chạy một script trong PowerShell Administrator. Script tự cài phần còn thiếu, dừng có
+chủ đích ở chỗ cần người làm (khởi động lại, tạo user Ubuntu, đăng nhập Tailscale, chờ `.env`),
+và chạy lại sẽ tiếp tục từ chỗ dừng.
+
+| File | Nội dung |
+|---|---|
+| `setup/common.ps1` | Hàm dùng chung: cài gói bằng winget, cài PostgreSQL 16 không cần thao tác (hỏi mật khẩu `postgres`), cài Ubuntu 24.04 trên WSL và bật systemd, cài và đăng nhập Tailscale trong Ubuntu, gọi `install-node.sh` từ Windows, tải `.env` từ M1 |
+| `setup/M1.ps1` | PostgreSQL, Python 3.12, Node.js, WSL + Tailscale, tạo `.env` (hỏi 3 IP của máy khác), node A, Sentinel 1, `.venv`, build web, firewall 8080, `preflight.py`, rồi migrate, seed, lịch chiếu `ProgrammeDays` ngày (mặc định 30), FDW, mật khẩu demo |
+| `setup/M2.ps1` | PostgreSQL 16 và node B |
+| `setup/M3.ps1`, `setup/M4.ps1` | WSL + Tailscale, Redis Primary/Replica và Sentinel 2/3, sau đó mở cửa sổ log |
+| `setup/share-env.ps1` | Trên M1: phục vụ riêng file `.env` qua Tailscale (cổng 8765, firewall chỉ mở cho `100.64.0.0/10`) tới khi bấm Ctrl+C. Máy khác lấy về bằng tham số `-EnvFrom <IP M1>`. |
+| `setup/start-m1.ps1` | Mở 3 cửa sổ: log Ubuntu (giữ Sentinel 1 chạy), API, web |
+| `setup/watch-redis.ps1` | Theo dõi log Redis trong Ubuntu. Để cửa sổ mở thì WSL không tự tắt. |
+
+Đã sửa hướng dẫn cũ: không gửi `.env` bằng Taildrop được, vì Taildrop chỉ gửi giữa các thiết bị
+cùng một tài khoản Tailscale.
+
+Đã kiểm tra trên một máy Windows không có WSL và PostgreSQL:
+- Mọi script qua parser của PowerShell 5.1 và chỉ dùng ký tự ASCII.
+- Các hàm dò môi trường chạy đúng (Python, Node, WSL chưa có, Tailscale, đổi đường dẫn sang `/mnt/...`).
+- Tải `.env` chạy đúng cả khi M1 đang chia sẻ lẫn khi M1 chưa chia sẻ.
+
+Các bước cài thật bằng winget, WSL và Tailscale trong Ubuntu chưa chạy trên máy sạch.
+
 ## Việc nên làm tiếp (chưa làm)
 
 - **Đo hiệu năng:** chạy `db.py report local|global ... --explain` qua Tailscale, kết hợp độ trễ
