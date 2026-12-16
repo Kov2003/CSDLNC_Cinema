@@ -50,11 +50,12 @@ class Runtime:
     def __init__(self, settings):
         hold_ttl = seconds(settings, "HOLD_TTL_SECONDS", 300)
         cache_ttl = seconds(settings, "MOVIE_CACHE_TTL_SECONDS", 60)
+        fdw_retry = seconds(settings, "REPORT_FDW_RETRY_SECONDS", 15)
         self.database = Database(settings)
         self.auth = Auth(settings, self.database)
         self.redis = RedisStore(settings)
         self.bookings = Bookings(self.database, self.redis, hold_ttl)
-        self.catalog = Catalog(self.database, self.redis, cache_ttl)
+        self.catalog = Catalog(self.database, self.redis, cache_ttl, fdw_retry)
         self.admin_catalog = AdminCatalog(self.database, self.auth)
         self.admin_showtimes = AdminShowtimes(self.database)
 

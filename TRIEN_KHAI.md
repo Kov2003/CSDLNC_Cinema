@@ -163,8 +163,8 @@ M2 và M1 (PostgreSQL tự chạy) → M3 (mở Ubuntu) → M4 (mở Ubuntu) →
 |---|---|---|
 | `sudo systemctl stop cinema-redis` | M3 | Sau khoảng 5 s, Sentinel nâng M4 lên Primary. Giữ ghế vẫn chạy, health báo `redis-primary` đang ở M4. |
 | `sudo systemctl start cinema-redis` | M3 | M3 quay lại làm replica của M4. |
-| `Stop-Service postgresql-x64-16` (Administrator) | M2 | Chi nhánh CT vẫn đặt vé. HCM trả 503 `POSTGRES_UNAVAILABLE`. Dashboard và "Vé của tôi" (phạm vi toàn hệ thống) vẫn hiện số liệu CT, kèm cảnh báo vàng "Thiếu dữ liệu chi nhánh TP. Hồ Chí Minh" (sau khoảng 4 s chờ FDW). Đối chiếu: `db.py report global revenue` trên M1 vẫn lỗi, vì gọi FDW trực tiếp, không có xử lý lỗi nút. |
-| `Start-Service postgresql-x64-16` | M2 | API tự kết nối lại, không cần khởi động lại. Phần trạng thái node trên Dashboard tự làm mới mỗi 20 s. Báo cáo doanh thu thì tải lại trang để thấy đủ CT và HCM, hết cảnh báo. |
+| `Stop-Service postgresql-x64-16` (Administrator) | M2 | Chi nhánh CT vẫn đặt vé. HCM trả 503 `POSTGRES_UNAVAILABLE`. Dashboard và "Vé của tôi" (phạm vi toàn hệ thống) vẫn hiện số liệu CT, kèm cảnh báo vàng "Thiếu dữ liệu chi nhánh TP. Hồ Chí Minh". Lần đầu phải chờ khoảng 4 s cho FDW hết thời gian chờ. Trong 15 s tiếp theo (`REPORT_FDW_RETRY_SECONDS`), báo cáo trả ngay, không chờ nữa (circuit breaker). Đối chiếu: `db.py report global revenue` trên M1 vẫn lỗi, vì gọi FDW trực tiếp, không có xử lý lỗi nút. |
+| `Start-Service postgresql-x64-16` | M2 | API tự kết nối lại, không cần khởi động lại. Phần trạng thái node trên Dashboard tự làm mới mỗi 20 s. Báo cáo doanh thu thì tải lại trang: sau tối đa 15 s (hết thời gian chờ của circuit breaker), báo cáo hiện đủ CT và HCM, hết cảnh báo. |
 | `tailscale down` | M2 hoặc M4 | Giống như rút dây mạng của nút đó. |
 
 ## 9. Lỗi thường gặp

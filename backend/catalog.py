@@ -1,4 +1,5 @@
 import logging
+from time import monotonic
 from uuid import UUID
 
 import psycopg
@@ -17,10 +18,14 @@ MOVIES = TypeAdapter(list[Movie])
 
 
 class Catalog:
-    def __init__(self, database: Database, redis: RedisStore, cache_ttl_seconds: int):
+    def __init__(self, database: Database, redis: RedisStore, cache_ttl_seconds: int, fdw_retry_seconds: int = 15):
         self.database = database
         self.redis = redis
         self.cache_ttl_seconds = cache_ttl_seconds
+        # Circuit breaker for postgres_fdw: after B fails, reports skip it until this monotonic time,
+        # instead of every request waiting out the FDW connect_timeout again.
+        self.fdw_retry_seconds = fdw_retry_seconds
+        self.fdw_skip_until = 0.0
 
     def movies(self, branch: Branch):
         cache_status = "MISS"
@@ -104,15 +109,21 @@ class Catalog:
     def global_report(self, name, parameters=None) -> tuple[list[dict], list[Branch]]:
         """Run a report across both branches; without B, return CT's rows and the missing branch."""
         with self.database.transaction("CT", purpose="report") as reporter:
-            try:
-                # The savepoint keeps the transaction usable after postgres_fdw fails.
-                with reporter.transaction():
-                    return reporter.execute(db.report_query("global", name), parameters).fetchall(), []
-            except psycopg.OperationalError as error:
-                # Errors raised by server A carry a SQLSTATE; a broken link to A itself does not.
-                if error.sqlstate is None:
-                    raise
-                LOGGER.warning("Report %s without HCM: FDW failed with SQLSTATE %s", name, error.sqlstate)
+            # Once the retry time has passed, the next report probes B again (half-open).
+            if monotonic() >= self.fdw_skip_until:
+                try:
+                    # The savepoint keeps the transaction usable after postgres_fdw fails.
+                    with reporter.transaction():
+                        return reporter.execute(db.report_query("global", name), parameters).fetchall(), []
+                except psycopg.OperationalError as error:
+                    # Errors raised by server A carry a SQLSTATE; a broken link to A itself does not.
+                    if error.sqlstate is None:
+                        raise
+                    self.fdw_skip_until = monotonic() + self.fdw_retry_seconds
+                    LOGGER.warning(
+                        "FDW to HCM failed with SQLSTATE %s; reports cover CT only for the next %s s",
+                        error.sqlstate, self.fdw_retry_seconds,
+                    )
             return reporter.execute(db.report_query("local", name), parameters).fetchall(), ["HCM"]
 
     def history(self, user_id: UUID, branch: Branch | None):

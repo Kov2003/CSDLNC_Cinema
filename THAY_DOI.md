@@ -90,9 +90,24 @@ phân tán thuần" với "ứng dụng có xử lý lỗi nút".
   khi không có B có thể bán trùng.
 - Mất A thì mất cả đăng nhập (mật khẩu chỉ lưu trên A) và FDW: A là điểm lỗi đơn của thiết kế.
 
+### Circuit breaker cho FDW
+
+Nếu chỉ có cơ chế lùi ở trên, mỗi lần mở báo cáo khi B tắt vẫn phải chờ khoảng 4 s cho FDW hết
+`connect_timeout` rồi mới lùi về dữ liệu CT. Circuit breaker trong `Catalog.global_report()` bỏ
+khoảng chờ đó:
+
+| Trạng thái | Điều kiện | Hành vi |
+|---|---|---|
+| Đóng (bình thường) | FDW chưa lỗi, hoặc đã hết thời gian chờ | Query `global` qua FDW |
+| Mở | FDW vừa lỗi, chưa qua `REPORT_FDW_RETRY_SECONDS` (mặc định 15 s) | Bỏ qua FDW, trả ngay dữ liệu CT kèm `X-Missing-Branches: HCM` |
+| Nửa mở | Hết thời gian chờ | Request kế tiếp thử FDW lại. Thành công thì đóng, lỗi thì mở thêm một chu kỳ. |
+
+- Trạng thái lưu trong bộ nhớ của tiến trình API (một worker uvicorn), mất khi khởi động lại API.
+  Như vậy là đủ, vì sau khi khởi động lại, lần thử đầu tiên sẽ tự phát hiện B còn chết hay không.
+- Khi B lên lại, báo cáo đủ trở lại sau tối đa `REPORT_FDW_RETRY_SECONDS` giây.
+- Cấu hình mới trong `.env`: `REPORT_FDW_RETRY_SECONDS` (1 đến 3600 giây).
+
 ## Việc nên làm tiếp (chưa làm)
 
-- **Báo lỗi nhanh khi B đã biết là chết:** mỗi lần gọi báo cáo vẫn chờ khoảng 4 s cho FDW hết
-  `connect_timeout`. Có thể nhớ trạng thái "B chết" vài giây để bỏ qua FDW (circuit breaker).
 - **Đo hiệu năng:** chạy `db.py report local|global ... --explain` qua Tailscale, kết hợp độ trễ
   `preflight.py` in ra, để có số liệu "truy vấn cục bộ và truy vấn phân tán" cho báo cáo.
